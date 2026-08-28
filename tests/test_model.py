@@ -198,6 +198,28 @@ def test_parallel_codec_uses_real_forward_values_and_proxy_backward():
     assert torch.count_nonzero(clip.grad) == clip.numel()
 
 
+def test_standard_codec_pipe_failure_falls_back_to_png(monkeypatch):
+    codec = StandardVideoCodec(codec="h264", io_backend="pipe")
+    expected_reconstruction = torch.rand(2, 3, 8, 8)
+
+    def fail_pipe(_clip):
+        raise RuntimeError(
+            "FFmpeg returned an unexpected rawvideo size: expected 384 bytes, received 192"
+        )
+
+    def successful_png(_clip):
+        return expected_reconstruction, 0.25
+
+    monkeypatch.setattr(codec, "_roundtrip_pipe", fail_pipe)
+    monkeypatch.setattr(codec, "_roundtrip_png", successful_png)
+
+    with pytest.warns(RuntimeWarning, match="retrying this clip with PNG I/O"):
+        reconstruction, bpp = codec._roundtrip_one(torch.rand(2, 3, 8, 8))
+
+    torch.testing.assert_close(reconstruction, expected_reconstruction)
+    assert bpp == pytest.approx(0.25)
+
+
 def test_frozen_film_deeper3d_proxy_backpropagates_to_preprocessor_input():
     proxy = StandardCodecProxy(
         hidden_channels=8,

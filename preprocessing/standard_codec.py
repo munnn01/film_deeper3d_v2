@@ -15,6 +15,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -326,7 +327,19 @@ class StandardVideoCodec(nn.Module):
 
     def _roundtrip_one(self, clip: torch.Tensor) -> tuple[torch.Tensor, float]:
         if self.io_backend == "pipe":
-            return self._roundtrip_pipe(clip)
+            try:
+                return self._roundtrip_pipe(clip)
+            except RuntimeError as exc:
+                # Some FFmpeg builds occasionally exit successfully while an
+                # elementary-stream pipe decodes fewer frames than requested.
+                # Retry that one clip through the file-backed path so a rare
+                # transport failure cannot discard an entire training epoch.
+                warnings.warn(
+                    f"FFmpeg pipe roundtrip failed; retrying this clip with PNG I/O: {exc}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return self._roundtrip_png(clip)
         return self._roundtrip_png(clip)
 
     def forward(self, clip: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
